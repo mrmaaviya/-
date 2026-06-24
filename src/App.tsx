@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { 
   BookOpen, Star, Sparkles, Send, CheckCircle2, Search, ArrowLeft, 
-  Share2, ShieldCheck, Heart, Scroll, UserCheck, 
+  Share2, ShieldCheck, Heart, Scroll, UserCheck, Bookmark,
   HelpCircle, Calendar as CalendarIcon, Hash, Menu, X, ArrowRight, Eye, Phone, Calculator, RefreshCw,
   Facebook, Twitter, Instagram, Youtube, Globe
 } from "lucide-react";
@@ -15,6 +15,9 @@ import { Article } from "./types";
 export interface WpPost {
   id: number;
   title: {
+    rendered: string;
+  };
+  content?: {
     rendered: string;
   };
   excerpt: {
@@ -119,7 +122,7 @@ export function getPostCategory(art: WpPost): { id: number; name: string } | nul
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<"home" | "tasbeeh" | "advisor" | "admin">("home");
+  const [activeTab, setActiveTab] = useState<"home" | "tasbeeh" | "advisor" | "admin" | "saved">("home");
   const [wpPosts, setWpPosts] = useState<WpPost[]>([]);
   const [wpCategories, setWpCategories] = useState<WpCategory[]>([]);
   const [activeCategoryId, setActiveCategoryId] = useState<number | "all">("all");
@@ -132,8 +135,83 @@ export default function App() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
   const [readerFontSize, setReaderFontSize] = useState<"small" | "medium" | "large">("medium");
   const [selectedArticle, setSelectedArticle] = useState<any | null>(null);
-  const [currentTime, setCurrentTime] = useState<string>("");
+  const [scrollProgress, setScrollProgress] = useState<number>(0);
+  const [currentTime, setCurrentTime] = useState<string>( "");
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const [savedArticles, setSavedArticles] = useState<WpPost[]>(() => {
+    try {
+      const saved = localStorage.getItem("ilm_o_amal_saved_articles");
+      return saved ? JSON.parse(saved) : [];
+    } catch (e) {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("ilm_o_amal_saved_articles", JSON.stringify(savedArticles));
+    } catch (e) {
+      console.error("Failed to save articles to localStorage", e);
+    }
+  }, [savedArticles]);
+
+  const isBookmarked = (id: number) => {
+    return savedArticles.some((art) => art.id === id);
+  };
+
+  const toggleBookmark = (art: WpPost) => {
+    if (isBookmarked(art.id)) {
+      setSavedArticles(prev => prev.filter((item) => item.id !== art.id));
+      showToast("مضمون محفوظ شدہ فہرست سے ہٹا دیا گیا!");
+    } else {
+      setSavedArticles(prev => [...prev, art]);
+      showToast("مضمون محفوظ کر لیا گیا ہے!");
+    }
+  };
+
+  const [relatedArticles, setRelatedArticles] = useState<WpPost[]>([]);
+  const [isRelatedLoading, setIsRelatedLoading] = useState<boolean>(false);
+  const focusModalScrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setScrollProgress(0);
+    setRelatedArticles([]);
+    
+    if (focusModalScrollRef.current) {
+      focusModalScrollRef.current.scrollTop = 0;
+    }
+
+    if (!selectedArticle) return;
+
+    let categoryId: number | null = null;
+    const embedCat = getPostCategory(selectedArticle);
+    if (embedCat) {
+      categoryId = embedCat.id;
+    } else if (Array.isArray(selectedArticle.categories) && selectedArticle.categories.length > 0) {
+      categoryId = selectedArticle.categories[0];
+    }
+
+    if (!categoryId) return;
+
+    const fetchRelated = async () => {
+      setIsRelatedLoading(true);
+      try {
+        const url = `https://alamir.in/wp-json/wp/v2/posts?per_page=3&categories=${categoryId}&exclude=${selectedArticle.id}&_fields=id,title,content,excerpt,date,categories,link,_links&_embed=wp:featuredmedia,wp:term`;
+        const res = await fetch(url);
+        if (res.ok) {
+          const data = await res.json();
+          setRelatedArticles(data);
+        }
+      } catch (err) {
+        console.error("Error fetching related articles:", err);
+      } finally {
+        setIsRelatedLoading(false);
+      }
+    };
+
+    fetchRelated();
+  }, [selectedArticle]);
 
   const showToast = (message: string) => {
     setToastMessage(message);
@@ -198,7 +276,7 @@ export default function App() {
     setIsLoading(true);
     setApiError(null);
     try {
-      let url = `https://alamir.in/wp-json/wp/v2/posts?per_page=12&page=${page}&_fields=id,title,excerpt,date,categories,link,_links&_embed=wp:featuredmedia,wp:term`;
+      let url = `https://alamir.in/wp-json/wp/v2/posts?per_page=12&page=${page}&_fields=id,title,content,excerpt,date,categories,link,_links&_embed=wp:featuredmedia,wp:term`;
       
       if (catId !== "all") {
         url += `&categories=${catId}`;
@@ -382,6 +460,15 @@ export default function App() {
                 <span className="urdu-text text-[11px] leading-none">علمی مشیر</span>
               </button>
               <button
+                onClick={() => { setActiveTab("saved"); setSelectedArticle(null); }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  activeTab === "saved" ? "bg-amber-400 text-[#054432] shadow" : "text-emerald-100 hover:text-amber-300 hover:bg-emerald-900/40"
+                }`}
+              >
+                <Bookmark size={13} className={savedArticles.length > 0 ? "fill-[#054432] stroke-[#054432]" : ""} />
+                <span className="urdu-text text-[11px] leading-none">محفوظ مضامین ({savedArticles.length})</span>
+              </button>
+              <button
                 onClick={() => { setActiveTab("admin"); setSelectedArticle(null); }}
                 className={`hidden md:flex px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer items-center gap-1.5 ${
                   activeTab === "admin" ? "bg-amber-400 text-[#054432] shadow" : "text-emerald-100 hover:text-amber-300 hover:bg-emerald-900/40"
@@ -487,6 +574,14 @@ export default function App() {
                   }`}
                 >
                   🤖 علمی مشیر (AI Advisor)
+                </button>
+                <button
+                  onClick={() => { setActiveTab("saved"); setIsMobileMenuOpen(false); }}
+                  className={`w-full p-2.5 rounded-lg text-right transition-all cursor-pointer text-xs urdu-text block font-semibold mb-1 ${
+                    activeTab === "saved" ? "bg-emerald-950 text-amber-300 border-r-4 border-amber-400 font-bold" : "hover:bg-emerald-900/40 text-emerald-100"
+                  }`}
+                >
+                  🔖 محفوظ مضامین ({savedArticles.length})
                 </button>
                 <button
                   onClick={() => { setActiveTab("admin"); setIsMobileMenuOpen(false); }}
@@ -686,7 +781,8 @@ export default function App() {
                             id={`art-card-${art.id}`}
                             initial={{ opacity: 0, y: 10 }}
                             animate={{ opacity: 1, y: 0 }}
-                            className="bg-white rounded-xl border border-gray-150 hover:border-amber-400 shadow-sm hover:shadow-md transition-all text-right flex flex-col overflow-hidden group"
+                            onClick={() => setSelectedArticle(art)}
+                            className="bg-white rounded-xl border border-gray-150 hover:border-amber-400 shadow-sm hover:shadow-md transition-all text-right flex flex-col overflow-hidden group cursor-pointer"
                           >
                             {/* Image container */}
                             <div className="relative h-48 w-full bg-gray-100 overflow-hidden shrink-0">
@@ -728,24 +824,47 @@ export default function App() {
                               {/* Card footer */}
                               <div className="border-t border-gray-100 pt-3.5 flex items-center justify-between">
                                 <div className="flex items-center gap-2">
-                                  <a
-                                    href={art.link}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="px-4 py-2 bg-[#1a5c38] hover:bg-[#134429] text-white font-bold rounded-lg transition-all text-xs urdu-text shadow-sm flex items-center gap-1.5"
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setSelectedArticle(art);
+                                    }}
+                                    className="px-4 py-2 bg-[#1a5c38] hover:bg-[#134429] text-white font-bold rounded-lg transition-all text-xs urdu-text shadow-sm flex items-center gap-1.5 cursor-pointer"
                                   >
-                                    <span>مزید پڑھیں</span>
-                                    <ArrowRight size={13} className="transform rotate-180" />
-                                  </a>
+                                    <BookOpen size={13} />
+                                    <span>تفصیلی مطالعہ</span>
+                                  </button>
 
                                   <button
-                                    onClick={() => handleShare(cleanedTitle, art.link)}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleShare(cleanedTitle, art.link);
+                                    }}
                                     className="px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 hover:border-amber-300 rounded-lg transition-all shadow-sm flex items-center gap-1.5 cursor-pointer text-xs font-semibold"
                                     title="مضمون شیئر کریں"
                                     id={`share-btn-${art.id}`}
                                   >
                                     <Share2 size={13} />
                                     <span className="urdu-text text-[10px] font-bold">شیئر کریں</span>
+                                  </button>
+
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleBookmark(art);
+                                    }}
+                                    className={`px-3 py-2 border rounded-lg transition-all shadow-sm flex items-center gap-1.5 cursor-pointer text-xs font-semibold ${
+                                      isBookmarked(art.id)
+                                        ? "bg-red-50 hover:bg-red-100 text-red-800 border-red-200 hover:border-red-300"
+                                        : "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200 hover:border-emerald-300"
+                                    }`}
+                                    title={isBookmarked(art.id) ? "محفوظ شدہ فہرست سے ہٹائیں" : "بک مارک کریں"}
+                                    id={`bookmark-btn-${art.id}`}
+                                  >
+                                    <Bookmark size={13} className={isBookmarked(art.id) ? "fill-red-700" : ""} />
+                                    <span className="urdu-text text-[10px] font-bold">
+                                      {isBookmarked(art.id) ? "محفوظ شدہ" : "محفوظ کریں"}
+                                    </span>
                                   </button>
                                 </div>
                                 
@@ -836,6 +955,135 @@ export default function App() {
           </div>
         )}
 
+        {/* VIEW 5: SAVED ARTICLES LIST */}
+        {activeTab === "saved" && (
+          <div className="space-y-8 animate-fade-in text-right">
+            <div className="text-center max-w-xl mx-auto space-y-1 mb-2">
+              <h2 className="text-2xl font-bold text-[#1a5c38] font-urdu">محفوظ کردہ مضامین (Saved Articles)</h2>
+              <p className="text-xs text-gray-500 urdu-text leading-relaxed">بک مارک کیے گئے مضامین کی فہرست۔ آپ انہیں مطالعہ اور حوالہ کے لیے محفوظ رکھ سکتے ہیں۔</p>
+            </div>
+
+            {savedArticles.length === 0 ? (
+              <div className="bg-white p-12 md:p-16 rounded-2xl border border-gray-150 text-center max-w-lg mx-auto shadow-sm flex flex-col items-center gap-4">
+                <div className="w-16 h-16 bg-amber-50 rounded-full flex items-center justify-center text-amber-500">
+                  <Bookmark size={28} />
+                </div>
+                <h3 className="urdu-text font-bold text-gray-800 text-lg">آپ کی محفوظ کردہ فہرست خالی ہے!</h3>
+                <p className="urdu-text text-xs text-gray-500 leading-relaxed max-w-xs mx-auto">
+                  آپ علمی پورٹل پر کسی بھی مضمون کے نیچے موجود "محفوظ کریں" بٹن پر کلک کر کے اسے یہاں شامل کر سکتے ہیں۔
+                </p>
+                <button
+                  onClick={() => setActiveTab("home")}
+                  className="px-6 py-2.5 bg-[#054432] hover:bg-emerald-950 text-white text-xs font-bold rounded-xl transition-all shadow cursor-pointer urdu-text"
+                >
+                  تمام مضامین دیکھیں
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" id="saved-articles-list">
+                {savedArticles.map((art) => {
+                  const cat = getPostCategory(art);
+                  const imgUrl = getPostImageUrl(art);
+                  const cleanedTitle = cleanHtmlText(art.title.rendered);
+                  const cleanedExcerpt = cleanHtmlText(art.excerpt.rendered);
+                  const urduDate = formatUrduDateString(art.date);
+
+                  return (
+                    <motion.div
+                      key={art.id}
+                      id={`saved-card-${art.id}`}
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      onClick={() => setSelectedArticle(art)}
+                      className="bg-white rounded-xl border border-gray-150 hover:border-amber-400 shadow-sm hover:shadow-md transition-all text-right flex flex-col overflow-hidden group cursor-pointer"
+                    >
+                      {/* Image container */}
+                      <div className="relative h-44 w-full bg-gray-100 overflow-hidden shrink-0">
+                        <img
+                          src={imgUrl}
+                          alt={cleanedTitle}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                          onError={(e) => {
+                            e.currentTarget.src = "https://images.unsplash.com/photo-1541963463532-d68292c34b19?w=800&auto=format&fit=crop&q=60";
+                          }}
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/20 to-transparent"></div>
+                        
+                        {/* Category Badge */}
+                        {cat && (
+                          <span className="absolute top-3 right-3 bg-[#1a5c38] text-amber-300 px-3 py-1 rounded-full font-bold text-[10px] urdu-text border border-emerald-600/30 shadow-md">
+                            {cat.name}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Content */}
+                      <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                        <div className="space-y-2">
+                          <span className="text-[10px] text-gray-400 font-sans font-medium block">
+                            {urduDate}
+                          </span>
+
+                          <h3 className="font-bold text-[#1a5c38] text-sm md:text-base hover:text-amber-700 transition-colors urdu-text leading-tight line-clamp-2">
+                            {cleanedTitle}
+                          </h3>
+
+                          <p className="text-gray-600 text-xs leading-relaxed urdu-text line-clamp-2">
+                            {cleanedExcerpt}
+                          </p>
+                        </div>
+
+                        {/* Card footer */}
+                        <div className="border-t border-gray-100 pt-3 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedArticle(art);
+                              }}
+                              className="px-3 py-1.5 bg-[#1a5c38] hover:bg-[#134429] text-white font-bold rounded-lg transition-all text-[11px] urdu-text shadow-sm flex items-center gap-1 cursor-pointer"
+                            >
+                              <BookOpen size={11} />
+                              <span>تفصیلی مطالعہ</span>
+                            </button>
+
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleShare(cleanedTitle, art.link);
+                              }}
+                              className="p-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg transition-all shadow-sm flex items-center justify-center cursor-pointer text-xs font-semibold"
+                              title="مضمون شیئر کریں"
+                            >
+                              <Share2 size={11} />
+                            </button>
+
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleBookmark(art);
+                              }}
+                              className="p-1.5 bg-red-50 hover:bg-red-100 text-red-800 border border-red-200 rounded-lg transition-all shadow-sm flex items-center justify-center cursor-pointer text-xs font-semibold"
+                              title="محفوظ فہرست سے ہٹائیں"
+                            >
+                              <Bookmark size={11} className="fill-red-700 text-red-700" />
+                            </button>
+                          </div>
+                          
+                          <span className="urdu-text font-semibold text-gray-400 text-[9px]">
+                            علم و عمل پبلیکیشن
+                          </span>
+                        </div>
+                      </div>
+                    </motion.div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* VIEW 6: WP-ADMIN ADMINISTRATIVE WORKSPACE */}
         {activeTab === "admin" && (
           <div className="space-y-6 animate-fade-in">
@@ -881,6 +1129,331 @@ export default function App() {
       >
         <Phone size={24} className="fill-white" />
       </a>
+
+      {/* Article Focus Mode / Reader Modal */}
+      <AnimatePresence>
+        {selectedArticle && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 md:p-6" id="focus-mode-modal-portal">
+            {/* Backdrop Overlay */}
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setSelectedArticle(null)}
+              className="absolute inset-0 bg-black/70 backdrop-blur-sm"
+              id="focus-modal-backdrop"
+            ></motion.div>
+
+            {/* Modal Box */}
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 30 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 30 }}
+              transition={{ type: "spring", duration: 0.5 }}
+              className="relative bg-[#FDFDFB] border border-gray-200 w-full max-w-4xl h-[85vh] md:h-[80vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden z-10"
+              onClick={(e) => e.stopPropagation()}
+              id="focus-modal-box"
+            >
+              {/* Modal Sticky Header with Controls */}
+              <div className="bg-[#054432] text-white py-3.5 px-4 md:px-6 flex items-center justify-between border-b border-amber-400/30 shrink-0">
+                
+                {/* Right controls: Title and Back */}
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={() => setSelectedArticle(null)}
+                    className="p-1.5 hover:bg-emerald-900 rounded-lg text-emerald-100 hover:text-white transition-colors cursor-pointer"
+                    title="بند کریں"
+                    id="focus-modal-close-btn"
+                  >
+                    <ArrowLeft size={18} />
+                  </button>
+                  <span className="font-urdu text-sm font-bold text-amber-300">تفصیلی مطالعہ (Focus Mode)</span>
+                </div>
+
+                {/* Left controls: Font Size & Actions */}
+                <div className="flex items-center gap-3">
+                  {/* Font Size Adjusters */}
+                  <div className="bg-emerald-950/60 p-1 rounded-lg border border-emerald-800 flex items-center gap-1">
+                    <span className="text-[10px] text-emerald-200 font-bold px-1.5 hidden sm:inline">فونٹ سائز:</span>
+                    <button
+                      onClick={() => setReaderFontSize("small")}
+                      className={`px-2 py-1 rounded text-xs transition-all cursor-pointer font-bold ${
+                        readerFontSize === "small" ? "bg-amber-400 text-[#054432]" : "text-emerald-100 hover:text-white"
+                      }`}
+                    >
+                      چھوٹا
+                    </button>
+                    <button
+                      onClick={() => setReaderFontSize("medium")}
+                      className={`px-2 py-1 rounded text-xs transition-all cursor-pointer font-bold ${
+                        readerFontSize === "medium" ? "bg-amber-400 text-[#054432]" : "text-emerald-100 hover:text-white"
+                      }`}
+                    >
+                      درمیانہ
+                    </button>
+                    <button
+                      onClick={() => setReaderFontSize("large")}
+                      className={`px-2 py-1 rounded text-xs transition-all cursor-pointer font-bold ${
+                        readerFontSize === "large" ? "bg-amber-400 text-[#054432]" : "text-emerald-100 hover:text-white"
+                      }`}
+                    >
+                      بڑا
+                    </button>
+                  </div>
+
+                  {/* Bookmark Button */}
+                  <button
+                    onClick={() => toggleBookmark(selectedArticle)}
+                    className={`p-1.5 rounded-lg border transition-all cursor-pointer flex items-center gap-1.5 ${
+                      isBookmarked(selectedArticle.id)
+                        ? "bg-amber-400 border-amber-500 text-[#054432] hover:bg-amber-500 font-bold"
+                        : "bg-emerald-950/60 border-emerald-800 text-emerald-100 hover:text-white"
+                    }`}
+                    title={isBookmarked(selectedArticle.id) ? "محفوظ شدہ فہرست سے ہٹائیں" : "بک مارک کریں"}
+                    id="focus-modal-bookmark-btn"
+                  >
+                    <Bookmark size={15} className={isBookmarked(selectedArticle.id) ? "fill-[#054432]" : ""} />
+                    <span className="text-[10px] font-bold urdu-text hidden sm:inline">
+                      {isBookmarked(selectedArticle.id) ? "محفوظ شدہ" : "محفوظ کریں"}
+                    </span>
+                  </button>
+
+                  {/* Close Cross */}
+                  <button
+                    onClick={() => setSelectedArticle(null)}
+                    className="p-1.5 bg-emerald-950 hover:bg-red-900/60 rounded-lg text-emerald-200 hover:text-white transition-colors cursor-pointer border border-emerald-800"
+                    title="بند کریں"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+
+              </div>
+
+              {/* Scroll Progress Bar */}
+              <div className="w-full bg-[#054432]/20 h-1.5 shrink-0 relative overflow-hidden" id="focus-scroll-progress-bar-container">
+                <div 
+                  className="bg-amber-400 h-full transition-all duration-75 ease-out absolute right-0" 
+                  style={{ width: `${scrollProgress}%` }}
+                  id="focus-scroll-progress-bar-fill"
+                />
+              </div>
+
+              {/* Scrollable Content Area */}
+              <div 
+                ref={focusModalScrollRef}
+                className="flex-1 overflow-y-auto p-5 md:p-8 space-y-6 text-right select-text custom-scrollbar"
+                onScroll={(e) => {
+                  const element = e.currentTarget;
+                  const totalHeight = element.scrollHeight - element.clientHeight;
+                  const percent = totalHeight > 0 ? (element.scrollTop / totalHeight) * 100 : 0;
+                  setScrollProgress(percent);
+                }}
+              >
+                
+                {/* Large Featured Image */}
+                <div className="relative h-60 md:h-80 w-full rounded-xl overflow-hidden shadow-md shrink-0 bg-gray-100">
+                  <img
+                    src={getPostImageUrl(selectedArticle)}
+                    alt={cleanHtmlText(selectedArticle.title.rendered)}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                    onError={(e) => {
+                      e.currentTarget.src = "https://images.unsplash.com/photo-1541963463532-d68292c34b19?w=800&auto=format&fit=crop&q=60";
+                    }}
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/50 to-transparent"></div>
+                  
+                  {/* Category Badge */}
+                  {getPostCategory(selectedArticle) && (
+                    <span className="absolute bottom-4 right-4 bg-amber-400 text-[#054432] px-4 py-1.5 rounded-full font-bold text-xs urdu-text shadow-lg border border-amber-500/20">
+                      {getPostCategory(selectedArticle)?.name}
+                    </span>
+                  )}
+                </div>
+
+                {/* Post Metadata & Headings */}
+                <div className="space-y-3.5 border-b border-gray-100 pb-5">
+                  <span className="text-xs md:text-sm text-[#1a5c38] font-bold block bg-[#EBF7F2] w-fit px-3 py-1 rounded-md border border-emerald-100/60">
+                    تاریخ اشاعت: {formatUrduDateString(selectedArticle.date)}
+                  </span>
+
+                  <h1 className="text-2xl md:text-4xl font-extrabold text-[#054432] leading-tight font-urdu">
+                    {cleanHtmlText(selectedArticle.title.rendered)}
+                  </h1>
+                </div>
+
+                {/* HTML Render Body */}
+                <div 
+                  className={`urdu-text text-right text-gray-700 leading-relaxed font-sans space-y-6 break-words tracking-wide
+                    ${readerFontSize === "small" ? "text-sm md:text-base [&_p]:mb-4 [&_p]:leading-relaxed" : ""}
+                    ${readerFontSize === "medium" ? "text-base md:text-lg [&_p]:mb-5 [&_p]:leading-loose" : ""}
+                    ${readerFontSize === "large" ? "text-lg md:text-2xl [&_p]:mb-6 [&_p]:leading-loose" : ""}
+                    [&_a]:text-emerald-700 [&_a]:underline hover:[&_a]:text-amber-700 [&_a]:transition-colors
+                    [&_blockquote]:border-r-4 [&_blockquote]:border-amber-400 [&_blockquote]:bg-amber-50/40 [&_blockquote]:p-4 [&_blockquote]:my-6 [&_blockquote]:rounded-l-lg [&_blockquote]:text-gray-800 [&_blockquote]:font-serif
+                    [&_ul]:list-disc [&_ul]:list-inside [&_ul]:my-4 [&_ul]:space-y-2
+                    [&_ol]:list-decimal [&_ol]:list-inside [&_ol]:my-4 [&_ol]:space-y-2
+                    [&_li]:text-right
+                    [&_h2]:text-xl [&_h2]:font-bold [&_h2]:text-[#054432] [&_h2]:mt-6 [&_h2]:mb-3
+                    [&_h3]:text-lg [&_h3]:font-bold [&_h3]:text-[#054432] [&_h3]:mt-4 [&_h3]:mb-2
+                    [&_img]:rounded-2xl [&_img]:shadow-md [&_img]:mx-auto [&_img]:my-6 [&_img]:max-w-full
+                  `}
+                  dangerouslySetInnerHTML={{
+                    __html: selectedArticle.content?.rendered || selectedArticle.excerpt?.rendered || ""
+                  }}
+                />
+
+                {/* Decorative End Motif */}
+                <div className="flex items-center justify-center py-6">
+                  <div className="h-px bg-gray-200 w-16"></div>
+                  <Star className="text-amber-500 w-4 h-4 mx-3 fill-amber-500" />
+                  <div className="h-px bg-gray-200 w-16"></div>
+                </div>
+
+                {/* Call To Action Buttons inside Reader */}
+                <div className="bg-[#F6F9F8] border border-emerald-100 p-5 rounded-2xl flex flex-col md:flex-row items-center justify-between gap-4">
+                  <div className="text-right space-y-1">
+                    <h4 className="text-[#1a5c38] font-bold text-sm urdu-text">کیا آپ کو اس مضمون کے حوالے سے کوئی سوال پوچھنا ہے؟</h4>
+                    <p className="text-[11px] text-gray-500 urdu-text">مفت شرعی مشاورت اور رہنبائی کے لیے ہمارے واٹس ایپ ریسرچ ڈیسک پر رابطہ کریں۔</p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto justify-end">
+                    {/* Share */}
+                    <button
+                      onClick={() => handleShare(cleanHtmlText(selectedArticle.title.rendered), selectedArticle.link)}
+                      className="px-4 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl transition-all shadow-sm flex items-center gap-1.5 cursor-pointer text-xs font-semibold"
+                    >
+                      <Share2 size={13} />
+                      <span className="urdu-text font-bold">مضمون شیئر کریں</span>
+                    </button>
+
+                    {/* Bookmark */}
+                    <button
+                      onClick={() => toggleBookmark(selectedArticle)}
+                      className={`px-4 py-2.5 border rounded-xl transition-all shadow-sm flex items-center gap-1.5 cursor-pointer text-xs font-semibold ${
+                        isBookmarked(selectedArticle.id)
+                          ? "bg-red-50 hover:bg-red-100 text-red-800 border-red-200"
+                          : "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200"
+                      }`}
+                      title={isBookmarked(selectedArticle.id) ? "محفوظ شدہ فہرست سے ہٹائیں" : "بک مارک کریں"}
+                    >
+                      <Bookmark size={13} className={isBookmarked(selectedArticle.id) ? "fill-red-700" : ""} />
+                      <span className="urdu-text font-bold">
+                        {isBookmarked(selectedArticle.id) ? "محفوظ شدہ" : "محفوظ کریں"}
+                      </span>
+                    </button>
+
+                    {/* WhatsApp */}
+                    <a
+                      href={`https://wa.me/923000000000?text=${encodeURIComponent(
+                        `السلام علیکم! میں نے علم و عمل ایپ پر آپ کا مضمون پڑھا: "${cleanHtmlText(selectedArticle.title.rendered)}"\nمجھے اس کے متعلق گفتگو کرنی ہے۔`
+                      )}`}
+                      target="_blank"
+                      referrerPolicy="no-referrer"
+                      className="px-4 py-2.5 bg-[#25D366] hover:bg-[#20ba5a] text-white rounded-xl transition-all shadow-sm flex items-center gap-1.5 cursor-pointer text-xs font-semibold"
+                    >
+                      <Phone size={13} />
+                      <span className="urdu-text">واٹس ایپ پر علمی رابطہ</span>
+                    </a>
+
+                    {/* Original Source link */}
+                    <a
+                      href={selectedArticle.link}
+                      target="_blank"
+                      referrerPolicy="no-referrer"
+                      className="px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl transition-all shadow-sm flex items-center gap-1.5 cursor-pointer text-xs font-semibold"
+                    >
+                      <BookOpen size={13} />
+                      <span className="urdu-text">اصل ویب سائٹ پر دیکھیں</span>
+                    </a>
+                  </div>
+                </div>
+
+                {/* Related Articles Section */}
+                <div className="border-t border-gray-150 pt-8 mt-8 space-y-5" id="focus-related-articles-section">
+                  <div className="flex items-center gap-2 justify-between border-b border-gray-100 pb-3">
+                    <span className="text-xs text-[#1a5c38] font-bold font-sans">
+                      {isRelatedLoading ? "تلاش جاری ہے..." : `${relatedArticles.length} مضامین دستیاب ہیں`}
+                    </span>
+                    <h3 className="text-lg font-bold text-[#054432] font-urdu flex items-center gap-2">
+                      <Sparkles size={16} className="text-amber-500 animate-pulse" />
+                      <span>متعلقہ مضامین (Related Articles)</span>
+                    </h3>
+                  </div>
+
+                  {isRelatedLoading ? (
+                    <div className="flex flex-col items-center justify-center py-10 gap-3">
+                      <RefreshCw className="animate-spin text-emerald-700" size={24} />
+                      <span className="urdu-text text-xs text-gray-500">متعلقہ مضامین لوڈ ہو رہے ہیں...</span>
+                    </div>
+                  ) : relatedArticles.length === 0 ? (
+                    <div className="bg-gray-50/50 rounded-xl p-6 text-center border border-dashed border-gray-200">
+                      <p className="urdu-text text-xs text-gray-400">اس زمرے میں فی الحال کوئی دوسرا متعلقہ مضمون دستیاب نہیں ہے۔</p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4" id="related-articles-grid">
+                      {relatedArticles.map((relArt) => {
+                        const relImg = getPostImageUrl(relArt);
+                        const relTitle = cleanHtmlText(relArt.title.rendered);
+                        const relDate = formatUrduDateString(relArt.date);
+
+                        return (
+                          <motion.div
+                            key={relArt.id}
+                            whileHover={{ y: -3 }}
+                            onClick={() => setSelectedArticle(relArt)}
+                            className="bg-white border border-gray-150 hover:border-amber-400 p-3 rounded-xl shadow-sm hover:shadow-md transition-all flex flex-col gap-2.5 cursor-pointer text-right group"
+                          >
+                            {/* Image inside related card */}
+                            <div className="relative h-28 w-full bg-gray-50 rounded-lg overflow-hidden shrink-0">
+                              <img
+                                src={relImg}
+                                alt={relTitle}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                onError={(e) => {
+                                  e.currentTarget.src = "https://images.unsplash.com/photo-1541963463532-d68292c34b19?w=800&auto=format&fit=crop&q=60";
+                                }}
+                              />
+                            </div>
+
+                            {/* Info */}
+                            <div className="space-y-1 flex-1 flex flex-col justify-between">
+                              <h4 className="urdu-text font-bold text-xs text-[#054432] leading-snug line-clamp-2 group-hover:text-amber-700 transition-colors">
+                                {relTitle}
+                              </h4>
+                              <div className="flex items-center justify-between text-[9px] text-gray-400 font-sans border-t border-gray-50 pt-1.5 mt-1.5">
+                                <span className="flex items-center gap-1 text-[#1a5c38] font-bold urdu-text">
+                                  <BookOpen size={9} />
+                                  مطالعہ کریں
+                                </span>
+                                <span>{relDate}</span>
+                              </div>
+                            </div>
+                          </motion.div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+              </div>
+
+              {/* Bottom Sticky Bar for easy reading confirmation */}
+              <div className="bg-gray-50 border-t border-gray-100 py-3 px-6 flex items-center justify-between text-xs shrink-0">
+                <span className="text-gray-400 font-sans">Ilm-o-Amal Reader Platform</span>
+                <button
+                  onClick={() => setSelectedArticle(null)}
+                  className="px-4 py-1.5 bg-[#054432] hover:bg-emerald-950 text-amber-300 font-bold rounded-lg transition-all cursor-pointer urdu-text"
+                >
+                  مطالعہ مکمل
+                </button>
+              </div>
+
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Toast Notification */}
       <AnimatePresence>
